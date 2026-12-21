@@ -28,6 +28,10 @@ whole muses canvas stack.
 - `hermes plugins doctor muses-canvas` says `0 tool(s), 0 hook(s)` in both installs — the
   validator probes under a throwaway home, where the gate is closed. That is expected; the
   manifest therefore declares no `provides_*`. `tests/test_agent_gate.py` is the real check.
+- **The entry is profile-gated on purpose** (`entryAllowed` in `desktop/plugin.js`): the sidebar
+  row and the palette command exist only while `host.state.profile` is `muses`; the page route is
+  permanent. Never make the entry registration unconditional — it is what guarantees the canvas
+  is opened from a muses session, so the board-owner binding is right. Never gate the route.
 
 ## Hard rules
 
@@ -52,9 +56,9 @@ whole muses canvas stack.
 Run both python layers and paste the counts (from an environment without a stray `PYTHONPATH`):
 
 ```bash
-<hermes root>/hermes-agent/venv/bin/python tests/test_agent_gate.py          # all PASS, 0 FAIL
-<hermes root>/hermes-agent/venv/bin/python tests/test_plugin_api.py --live   # all PASS, 0 FAIL
-tests/frontend/build.sh /tmp/muses-canvas-harness muses-canvas               # then open harness.html in a browser
+<hermes root>/hermes-agent/venv/bin/python tests/test_agent_gate.py          # 16/16
+<hermes root>/hermes-agent/venv/bin/python tests/test_plugin_api.py --live   # 38/38 (40 with a sibling hermes-canvas)
+tests/frontend/build.sh /tmp/muses-canvas-harness                            # then open harness.html in a browser: PASS 38/38
 ```
 
 If you touched the gate, also load the package with the real manager under two scratch homes

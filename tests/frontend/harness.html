@@ -59,12 +59,25 @@ window.fetch = async (url, opts = {}) => {
   const j = canned(u)
   return new Response(JSON.stringify(j), { status: j ? 200 : 404, headers: { 'Content-Type': 'application/json' } })
 }
+// The host's ctx: register / registerMany return removers (items are mutated in place, so a list
+// captured earlier stays live); onDispose collects the plugin's teardown.
 const ctx = {
-  registerMany: (list) => { ctx.items = list },
+  items: [],
+  disposers: [],
+  register: (c) => {
+    ctx.items.push(c)
+    return () => { const i = ctx.items.indexOf(c); if (i >= 0) ctx.items.splice(i, 1) }
+  },
+  registerMany: (list) => {
+    list.forEach((c) => ctx.items.push(c))
+    return () => list.forEach((c) => { const i = ctx.items.indexOf(c); if (i >= 0) ctx.items.splice(i, 1) })
+  },
+  onDispose: (fn) => { ctx.disposers.push(fn) },
   rest: async (p) => { calls.push({ url: 'ctx.rest ' + p, method: 'GET', body: '' }); if (p === '/token') return { ok: true, token: 'T' }; if (p === '/canvas') return { ok: true, html: 'x'.repeat(600) }; return null },
 }
 
-// ---- 1. registration ----
+// ---- 1. registration (a profile-gated plugin starts on its own profile, so its entry is up) ----
+if (E.gated) window.__test.profile = 'muses'
 mod.plugin.register(ctx)
 const items = ctx.items || []
 check('plugin id is ' + name, mod.plugin.id === name)
@@ -77,6 +90,45 @@ const pal = items.find((i) => i.area === 'palette')
 check('palette command label: ' + E.palette, pal && pal.data.label === E.palette)
 pal.data.run()
 check('palette navigates to ' + E.route, window.__test.navigated[0] === E.route)
+
+// ---- 1b. the entry follows the active profile (gated plugins only; the page route never moves) ----
+const entries = () => ctx.items.filter((i) => i.area === 'sidebar.nav' || i.area === 'palette')
+if (E.gated) {
+  check('on the muses profile: sidebar row + palette command are registered', entries().length === 2, entries().length)
+  window.__test.profile = 'default'
+  window.__testNotify()
+  check('switch to default: sidebar row removed', !ctx.items.some((i) => i.area === 'sidebar.nav'))
+  check('switch to default: palette command removed', !ctx.items.some((i) => i.area === 'palette'))
+  check('…the page route stays (an already-open canvas keeps working)',
+    ctx.items.some((i) => i.area === 'routes' && i.data.path === E.route))
+  window.__test.profile = 'themis'
+  window.__testNotify()
+  check('any other profile: still no entry', entries().length === 0, entries().length)
+  window.__test.profile = ''
+  window.__testNotify()
+  check('a host without the profile signal: the entry is shown, not hidden', entries().length === 2, entries().length)
+  window.__test.profile = 'default'
+  window.__testNotify()
+  window.__test.profile = 'muses'
+  window.__testNotify()
+  const nav2 = ctx.items.find((i) => i.area === 'sidebar.nav')
+  const pal2 = ctx.items.find((i) => i.area === 'palette')
+  check('back on muses: row and command are back, unchanged',
+    nav2 && nav2.data.label === E.nav && nav2.data.codicon === E.icon && nav2.data.path === E.route && pal2 && pal2.data.label === E.palette,
+    entries().length)
+  check('no duplicate entry after switching back and forth', entries().length === 2, entries().length)
+  const before = window.__test.navigated.length
+  pal2.data.run()
+  check('the re-registered palette command navigates to ' + E.route,
+    window.__test.navigated.length === before + 1 && window.__test.navigated[before] === E.route)
+  window.__test.profile = 'default'
+  window.__testNotify()
+  check('muses value did not leak into the page test: profile reset to default', window.__test.profile === 'default')
+} else {
+  window.__test.profile = 'default'
+  window.__testNotify()
+  check('ungated plugin keeps its entry on every profile', entries().length === 2, entries().length)
+}
 
 // ---- 2. mount the page (board owner state: nothing focused) ----
 let root = mod.createRoot(document.getElementById('a'))
@@ -161,6 +213,21 @@ if (E.gated) {
   window.__test.focusedSessionId = 's-1'
   await rpc('state-load', {})
   check('focused chat → POST ' + E.ns + 'link (unchanged behaviour)', calls.some((c) => c.method === 'POST' && c.url.includes(E.ns + 'link')))
+}
+
+// ---- 6. disposal (gated plugin): the entry goes and the profile listener is released ----
+if (E.gated) {
+  await mod.act(async () => { root.unmount() })
+  window.__test.profile = 'muses'
+  window.__testNotify()
+  for (const fn of ctx.disposers.slice()) fn()
+  window.__test.profile = 'default'
+  window.__testNotify()
+  window.__test.profile = 'muses'
+  window.__testNotify()
+  check('disposed: no entry comes back and the profile listener is released',
+    entries().length === 0 && window.__testListeners.size === 0,
+    'entries=' + entries().length + ' listeners=' + window.__testListeners.size)
 }
 
 const failed = results.filter((r) => !r.ok)

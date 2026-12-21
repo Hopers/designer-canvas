@@ -107,20 +107,32 @@ claims the board for the latest muses chat on its own.)
 
 ```bash
 # agent half: the location gate (scratch homes; loads the real package the way the loader does)
-<hermes root>/hermes-agent/venv/bin/python tests/test_agent_gate.py
+<hermes root>/hermes-agent/venv/bin/python tests/test_agent_gate.py          # 16/16
 
 # backend: isolated scratch board (+ --live: read-only probe of the real board, asserts no writes)
-<hermes root>/hermes-agent/venv/bin/python tests/test_plugin_api.py --live
+<hermes root>/hermes-agent/venv/bin/python tests/test_plugin_api.py --live   # 38/38 (40 with a sibling hermes-canvas)
 
-# desktop half: bundle with React 18 + a stubbed plugin SDK, serve, open in a browser
-tests/frontend/build.sh /tmp/muses-canvas-harness muses-canvas hermes-canvas
+# desktop half: bundle with React 18 + a stubbed plugin SDK, serve, open in a browser (self-checking, 38/38)
+tests/frontend/build.sh /tmp/muses-canvas-harness                            # deps: <root>/profiles/muses/canvas/build/node_modules
 (cd /tmp/muses-canvas-harness && python3 -m http.server 8765 --bind 127.0.0.1)
-# → http://127.0.0.1:8765/harness.html?plugin=muses-canvas   (self-checking; title reads PASS n/n)
+# → http://127.0.0.1:8765/harness.html?plugin=muses-canvas   (title reads PASS n/n)
+# headless: chromium --headless=new --no-sandbox --virtual-time-budget=40000 --dump-dom <that url> | grep -o '<title>[^<]*</title>'
 ```
 
 Run the python layers from an environment without a stray `PYTHONPATH` (a foreign
 `pydantic_core` on it breaks the venv's FastAPI). `CANVAS_NODE_MODULES` points `build.sh` at any
-node_modules holding React 18 + esbuild.
+other node_modules holding React 18 + esbuild.
+
+## The entry follows the profile
+
+The sidebar row and the palette command are registered **only while `host.state.profile` is
+`muses`** — the focused chat's profile, or the window's selected profile when no chat is focused
+(the signal is never empty on a current host; a host without it gets the entry unconditionally).
+Switching to another profile's chat removes the entry and switching back restores it; the page
+route itself is permanent, so an already-open canvas keeps working. This is the fish-audio
+technique, and it is deliberate: the canvas can only be *opened* from a muses session, so the
+board-owner binding (`/link`, see below) is right by construction. `tests/frontend/harness.html`
+pins it (switch to default → both entries gone, route stays; back → exactly one of each).
 
 ## Notes for whoever edits this
 

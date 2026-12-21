@@ -4,7 +4,18 @@ export const ROUTES_AREA = 'routes'
 export const SIDEBAR_NAV_AREA = 'sidebar.nav'
 export const PALETTE_AREA = 'palette'
 
-const atom = (read) => ({ get: read })
+// The host's atoms are listenable: listeners go into one set, and a test fires them all with
+// window.__testNotify() after moving window.__test (moving the value alone notifies nobody).
+window.__testListeners = new Set()
+window.__testNotify = () => { for (const fn of [...window.__testListeners]) fn() }
+
+const atom = (read) => ({
+  get: read,
+  listen: (fn) => {
+    window.__testListeners.add(fn)
+    return () => window.__testListeners.delete(fn)
+  },
+})
 
 export const host = {
   state: {

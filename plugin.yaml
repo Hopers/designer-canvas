@@ -1,5 +1,5 @@
 name: muses-canvas
-version: 0.2.0
+version: 0.2.1
 description: "Muses-Canvas — the muses profile's infinite canvas in one package: agent half (canvas_read / canvas_propose / canvas_write + four board<->session hooks, registered only when the muses profile loads it) and Webapp half (sidebar page /muses-canvas, REST /api/plugins/muses-canvas/*), both bound to ONE fixed board, <root>/profiles/muses/canvas."
 author: Hopers
 pip_dependencies: []

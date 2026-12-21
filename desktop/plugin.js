@@ -1,9 +1,10 @@
-// Muses-Canvas 插件 v0.1.0 — 独立插件，服务 muses profile 的画布板
+// Muses-Canvas 插件 v0.2.1 — 独立插件，服务 muses profile 的画布板
 // 与 hermes-canvas 并列、互不共享：REST 走 /api/plugins/muses-canvas/*，板目录固定为
 // <root>/profiles/muses/canvas（与 muses 自己的 canvas_read / canvas_propose / hooks 同目录）。
 // 无 CDN 兜底：通道故障直接报错暴露问题，不静默降级。
 // 读板：由 muses 的 agent 半边 canvas_read 直读 state.json，画布没有回传按钮。
 // 与 hermes-canvas 1.6.1 的 desktop/plugin.js 同源，两边按需各自演进。
+// 入口按 profile 显隐（v0.2.1 起）：侧栏行与命令面板只在 muses 的会话里注册，页面路由常驻。
 import { host, ROUTES_AREA, SIDEBAR_NAV_AREA, PALETTE_AREA } from '@hermes/plugin-sdk'
 import { jsx, jsxs } from 'react/jsx-runtime'
 import { useEffect, useRef, useState } from 'react'
@@ -315,33 +316,70 @@ function CanvasPage({ ctx }) {
 let pageCtx = null
 const CanvasPageWithCtx = () => jsx(CanvasPage, { ctx: pageCtx })
 
+// 入口（侧栏行 + 命令面板）只在 muses 的会话里出现，做法同 fish-audio：跟着宿主的 profile signal
+// 注册 / 撤销。这样打开画布时焦点会话必然是 muses 的，板主登记（CanvasPage 的 linkIfChanged）
+// 天然正确；别的 profile 的侧栏里也不会多出一页它用不上的画布。
+// 宿主的 host.state.profile：有焦点聊天 = 该聊天的 profile，没有 = 窗口当前选中的 profile，始终非空。
+// 旧宿主没有这个 signal（拿到 null / ''）→ 不门控，照常显示。
+const entryAllowed = () => {
+  try {
+    const p = host.state && host.state.profile
+    const v = p && p.get ? p.get() : null
+    return v == null || v === '' ? true : v === BOARD_PROFILE
+  } catch (e) {
+    return true
+  }
+}
+
+const NAV_ENTRY = {
+  id: 'nav',
+  area: SIDEBAR_NAV_AREA,
+  data: { path: '/muses-canvas', label: 'Muses-Canvas', codicon: 'symbol-color' },
+}
+const PALETTE_ENTRY = {
+  id: 'open',
+  area: PALETTE_AREA,
+  data: {
+    id: 'muses-canvas.open',
+    label: '打开 Muses 画布',
+    keywords: ['muses', 'canvas', '画布'],
+    run: () => host.navigate('/muses-canvas'),
+  },
+}
+
 export default {
   id: 'muses-canvas',
   name: 'Muses-Canvas',
   register(ctx) {
     pageCtx = ctx
-    ctx.registerMany([
-      {
-        id: 'page',
-        area: ROUTES_AREA,
-        data: { path: '/muses-canvas' },
-        render: () => jsx(CanvasPageWithCtx, {}),
-      },
-      {
-        id: 'nav',
-        area: SIDEBAR_NAV_AREA,
-        data: { path: '/muses-canvas', label: 'Muses-Canvas', codicon: 'symbol-color' },
-      },
-      {
-        id: 'open',
-        area: PALETTE_AREA,
-        data: {
-          id: 'muses-canvas.open',
-          label: '打开 Muses 画布',
-          keywords: ['muses', 'canvas', '画布'],
-          run: () => host.navigate('/muses-canvas'),
-        },
-      },
-    ])
+    // 页面路由常驻：已经打开的画布窗格、直接输 URL 都照常；只有入口按 profile 显隐。
+    ctx.register({
+      id: 'page',
+      area: ROUTES_AREA,
+      data: { path: '/muses-canvas' },
+      render: () => jsx(CanvasPageWithCtx, {}),
+    })
+    let removeEntries = null
+    const syncEntries = () => {
+      if (entryAllowed()) {
+        if (!removeEntries) removeEntries = ctx.registerMany([NAV_ENTRY, PALETTE_ENTRY])
+      } else if (removeEntries) {
+        removeEntries()
+        removeEntries = null
+      }
+    }
+    let stop = null
+    try {
+      const p = host.state && host.state.profile
+      if (p && typeof p.listen === 'function') stop = p.listen(syncEntries)
+    } catch (e) { /* 宿主不支持监听：只在注册时判一次 */ }
+    syncEntries()
+    if (typeof ctx.onDispose === 'function') {
+      ctx.onDispose(() => {
+        if (stop) stop()
+        if (removeEntries) removeEntries()
+        removeEntries = null
+      })
+    }
   },
 }
