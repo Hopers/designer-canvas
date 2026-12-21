@@ -238,12 +238,12 @@ function CanvasPage({ ctx }) {
   }, [])
 
   const statStyle = { fontSize: '11px', color: 'var(--ui-text-tertiary)' }
-  const bindText = bound === 'linked' ? '已绑定会话' : bound === 'foreign' ? '仅 muses 会话可绑定' : '未绑定会话'
+  const bindText = bound === 'linked' ? '已绑定会话' : bound === 'foreign' ? '仅 muses 会话可绑定' : '本窗口无焦点会话'
   const bindTitle = bound === 'linked'
     ? '本窗口的焦点会话已登记为板主，muses 每轮自动读板'
     : bound === 'foreign'
       ? '当前焦点聊天属于别的 profile；在 muses 的聊天里点一下「Muses-Canvas」即可登记'
-      : '本窗口没有焦点会话（第二窗口的正常状态）；在 muses 的聊天窗口点一下「Muses-Canvas」再切回聊天即可登记'
+      : '第二窗口停在画布页时本窗口没有焦点会话——只影响 muses 每轮自动读板，不影响存板；在 muses 的聊天窗口点一下「Muses-Canvas」再切回聊天即可登记板主'
 
   return jsxs('div', {
     style: { display: 'flex', flexDirection: 'column', height: '100%' },
@@ -295,7 +295,7 @@ function CanvasPage({ ctx }) {
           }),
           jsx('span', {
             style: { marginLeft: 'auto', fontSize: '11px', color: 'var(--ui-text-quaternary)' },
-            children: '画布即上下文 · muses 每轮自动读板',
+            children: bound === 'linked' ? '画布即上下文 · muses 每轮自动读板' : '编辑自动存盘 · 绑定后 muses 每轮自动读板',
           }),
         ],
       }),

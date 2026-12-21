@@ -91,7 +91,8 @@ check('iframe src → ' + E.ns + 'view (cache-busted, with token)', src.includes
 if (E.gated) {
   check('token minted by same-origin fetch to ' + E.ns + 'token (not ctx.rest)', calls.some((c) => c.url === E.ns + 'token') && !calls.some((c) => c.url === 'ctx.rest /token'))
   check('no /link without a focused session', !calls.some((c) => c.url.includes('/link')))
-  check('binding status: 未绑定会话 (second window, nothing focused)', text().includes('未绑定会话'), text())
+  check('binding status: 本窗口无焦点会话 (second window, nothing focused)', text().includes('本窗口无焦点会话'), text())
+  check('unbound: claim says saving is on, injection needs binding', text().includes('编辑自动存盘') && !text().includes('画布即上下文'), text())
 }
 
 // ---- 3. RPC proxying: every op lands on this plugin's namespace ----
@@ -134,13 +135,14 @@ if (E.gated) {
   const link = calls.find((c) => c.url.includes('/link'))
   check('focused muses chat → POST ' + E.ns + 'link with that session', link && link.method === 'POST' && link.body.includes('"s-muses"'), link && link.url + ' ' + link.body)
   check('binding status: 已绑定会话', text().includes('已绑定会话'), text())
+  check('linked: claim now says 画布即上下文', text().includes('画布即上下文 · muses 每轮自动读板'), text())
   const n = calls.filter((c) => c.url.includes('/link')).length
   await rpc('state-load', {})
   check('/link is sent once per session (not on every 4s poll)', calls.filter((c) => c.url.includes('/link')).length === n)
 
   // second window: nothing focused at mount, the chat appears later → the next poll registers it
   await remount()
-  check('second window at mount: 未绑定会话, no /link', text().includes('未绑定会话') && !calls.some((c) => c.url.includes('/link')))
+  check('second window at mount: 本窗口无焦点会话, no /link', text().includes('本窗口无焦点会话') && !calls.some((c) => c.url.includes('/link')))
   window.__test.profile = 'muses'
   window.__test.focusedSessionId = null
   window.__test.activeSessionId = 's-late'
