@@ -30,6 +30,11 @@ const EXPECT = {
   'hermes-canvas': { ns: 'api/plugins/hermes-canvas/', nav: 'Hermes-Canvas', icon: 'debug-breakpoint-log', route: '/canvas', palette: '打开无限画布', header: '画布', gated: false },
 }[name]
 const E = EXPECT
+// A profile-scoped plugin (gated) carries its scope and its token under `ct` on every request: the
+// gateway strips a query key named `token` before forwarding to a plugin host. A launch-home
+// layout (ungated) sends the bare query with `token`.
+const SCOPE = E.gated ? 'profile=muses&' : ''
+const TK = E.gated ? 'ct' : 'token'
 const results = []
 window.__RESULTS = results
 const check = (n, ok, d = '') => { results.push({ ok: !!ok, name: n, detail: String(d) }) }
@@ -139,9 +144,9 @@ const text = () => (toolbar() ? toolbar().textContent : '')
 const iframe = () => document.getElementById('a').querySelector('iframe')
 check('toolbar header reads ' + E.header, toolbar() && toolbar().firstChild && toolbar().firstChild.textContent === E.header, toolbar() && toolbar().firstChild && toolbar().firstChild.textContent)
 const src = iframe() ? (iframe().getAttribute('src') || iframe().src) : ''
-check('iframe src → ' + E.ns + 'view (cache-busted, with token)', src.includes(E.ns + 'view?t=') && src.includes('token=T'), src)
+check('iframe src → ' + E.ns + 'view (scoped, cache-busted, with token)', src.includes(E.ns + 'view?' + SCOPE + 't=') && src.includes((E.gated ? '&' : '?') + TK + '=T') && !(E.gated && src.includes('token=')), src)
 if (E.gated) {
-  check('token minted by same-origin fetch to ' + E.ns + 'token (not ctx.rest)', calls.some((c) => c.url === E.ns + 'token') && !calls.some((c) => c.url === 'ctx.rest /token'))
+  check('token minted by same-origin fetch to ' + E.ns + 'token carrying the scope (not ctx.rest)', calls.some((c) => c.url === E.ns + 'token?' + SCOPE.slice(0, -1)) && !calls.some((c) => c.url === 'ctx.rest /token'))
   check('no /link without a focused session', !calls.some((c) => c.url.includes('/link')))
   check('binding status: 本窗口无焦点会话 (second window, nothing focused)', text().includes('本窗口无焦点会话'), text())
   check('unbound: claim says saving is on, injection needs binding', text().includes('编辑自动存盘') && !text().includes('画布即上下文'), text())
@@ -155,14 +160,20 @@ const rpc = async (op, payload) => {
   })
 }
 await rpc('state-load', {})
-check('RPC state-load → GET ' + E.ns + 'state?token=T', calls.some((c) => c.url === E.ns + 'state?token=T'))
+check('RPC state-load → GET ' + E.ns + 'state?' + SCOPE + TK + '=T', calls.some((c) => c.url === E.ns + 'state?' + SCOPE + TK + '=T'))
 await rpc('proposals-list', {})
-check('RPC proposals-list → GET ' + E.ns + 'proposals?token=T', calls.some((c) => c.url === E.ns + 'proposals?token=T'))
+check('RPC proposals-list → GET ' + E.ns + 'proposals?' + SCOPE + TK + '=T', calls.some((c) => c.url === E.ns + 'proposals?' + SCOPE + TK + '=T'))
 await rpc('proposals-ack', { id: 'p1' })
-check('RPC proposals-ack → POST ' + E.ns + 'proposals/p1/ack?token=T', calls.some((c) => c.method === 'POST' && c.url === E.ns + 'proposals/p1/ack?token=T'))
+check('RPC proposals-ack → POST ' + E.ns + 'proposals/p1/ack?' + SCOPE + TK + '=T', calls.some((c) => c.method === 'POST' && c.url === E.ns + 'proposals/p1/ack?' + SCOPE + TK + '=T'))
 await rpc('asset-get', { name: 'a.png' })
-check('RPC asset-get → GET ' + E.ns + 'asset/a.png?token=T', calls.some((c) => c.url === E.ns + 'asset/a.png?token=T'))
+check('RPC asset-get → GET ' + E.ns + 'asset/a.png?' + SCOPE + TK + '=T', calls.some((c) => c.url === E.ns + 'asset/a.png?' + SCOPE + TK + '=T'))
 check('no call ever left the ' + E.ns + ' namespace (ctx.rest bridge calls aside)', calls.every((c) => c.url.startsWith(E.ns) || c.url.startsWith('ctx.rest ')))
+if (E.gated) {
+  const mine = calls.filter((c) => c.url.startsWith(E.ns))
+  const scoped = (u) => /[?&]profile=muses(&|$)/.test(u)
+  check('every REST request carries the muses scope (it is served by the muses plugin host)', mine.length >= 5 && mine.every((c) => scoped(c.url)), mine.filter((c) => !scoped(c.url)).map((c) => c.url).join(' '))
+  check('no REST request puts the token under a key named token (the gateway strips it)', mine.every((c) => !/[?&]token=/.test(c.url)))
+}
 
 // ---- 4. board owner registration follows the focused chat's profile ----
 const remount = async () => {
@@ -185,7 +196,7 @@ if (E.gated) {
   window.__test.focusedSessionId = 's-muses'
   await rpc('state-load', {})
   const link = calls.find((c) => c.url.includes('/link'))
-  check('focused muses chat → POST ' + E.ns + 'link with that session', link && link.method === 'POST' && link.body.includes('"s-muses"'), link && link.url + ' ' + link.body)
+  check('focused muses chat → POST ' + E.ns + 'link with that session', link && link.method === 'POST' && link.body.includes('"s-muses"') && (!E.gated || (/[?&]profile=muses(&|$)/.test(link.url) && /[?&]ct=T/.test(link.url))), link && link.url + ' ' + link.body)
   check('binding status: 已绑定会话', text().includes('已绑定会话'), text())
   check('linked: claim now says 画布即上下文', text().includes('画布即上下文 · muses 每轮自动读板'), text())
   const n = calls.filter((c) => c.url.includes('/link')).length

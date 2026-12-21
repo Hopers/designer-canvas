@@ -1,5 +1,5 @@
 name: muses-canvas
-version: 0.2.1
+version: 0.3.0
 description: "Muses-Canvas — the muses profile's infinite canvas in one package: agent half (canvas_read / canvas_propose / canvas_write + four board<->session hooks, registered only when the muses profile loads it) and Webapp half (sidebar page /muses-canvas, REST /api/plugins/muses-canvas/*), both bound to ONE fixed board, <root>/profiles/muses/canvas."
 author: Hopers
 pip_dependencies: []
@@ -7,4 +7,4 @@ requires_env: []
 # No provides_tools / provides_hooks on purpose. The agent half is registered only under the
 # muses profile (paths.agent_half_active); `hermes plugins doctor` probes registration under a
 # throwaway HERMES_HOME, so a declaration here would warn "declared but not registered" on every
-# run, in both installs. What the package registers where is pinned by tests/test_agent_gate.py.
+# run, on this install. What the package registers is pinned by tests/test_agent_gate.py.

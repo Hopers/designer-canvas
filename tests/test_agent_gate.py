@@ -3,7 +3,8 @@
 
     <hermes root>/hermes-agent/venv/bin/python tests/test_agent_gate.py
 
-The same package is installed twice (launch home = Webapp half, muses home = agent half), so
+The package is installed once, in the muses profile; nothing stops another home's manager from
+loading a copy, so
 ``register()`` must register the tools and hooks ONLY when the profile loading it is the board's
 own profile. This imports the real package the way ``plugins_loader`` does (package semantics,
 a fresh module name, ``HERMES_HOME`` = a scratch home) and records what ``register()`` hands to
@@ -130,7 +131,7 @@ def main() -> int:
 
         # ── 2. every other home: nothing at all ──────────────────────────────────────────────
         for label, home, tag in (
-            ("launch home (the Webapp's install)", scratch, "launch"),
+            ("launch home (nothing of ours is installed there)", scratch, "launch"),
             ("another profile's home", themis_home, "themis"),
             ("an unrelated custom home", other_root, "other"),
         ):

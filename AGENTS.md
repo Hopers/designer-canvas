@@ -11,10 +11,12 @@ whole muses canvas stack.
 
 ## What this plugin is
 
-- **One package, two installs, one board.** The same commit is cloned into `<root>/plugins`
-  (the Webapp mounts its `dashboard/plugin_api.py` + `desktop/plugin.js`) and into
-  `<root>/profiles/muses/plugins` (the muses agent loads its tools + hooks). Both serve
-  `<root>/profiles/muses/canvas` and nothing else.
+- **One package, one install, one board.** The package is cloned once, into
+  `<root>/profiles/muses/plugins`. The muses plugin manager loads its tools + hooks; the Webapp
+  reaches its REST + page through the muses plugin host (the page scopes every request with
+  `?profile=muses`; the gateway forwards it). It serves `<root>/profiles/muses/canvas` and nothing
+  else. Nothing of it belongs in `<root>/plugins` or in the launch profile's config — never add a
+  second install "so the Webapp can mount it".
 - **Location decides the half.** `__init__.register()` registers the agent half only when
   `paths.agent_half_active()` is true — the loading profile's home is `<root>/profiles/muses`.
   Under the launch profile, and under any other profile, it registers nothing. Never make it
@@ -25,7 +27,7 @@ whole muses canvas stack.
   parameter, profile option or env var that changes it.
 - `agent.py` is a vendored fork of hermes-canvas 1.7.0 (MIT). Upstream fixes are cherry-picked
   into it by hand. Never import hermes-canvas from here, never pull another repo into this one.
-- `hermes plugins doctor muses-canvas` says `0 tool(s), 0 hook(s)` in both installs — the
+- `hermes plugins doctor muses-canvas` says `0 tool(s), 0 hook(s)` on this install — the
   validator probes under a throwaway home, where the gate is closed. That is expected; the
   manifest therefore declares no `provides_*`. `tests/test_agent_gate.py` is the real check.
 - **The entry is profile-gated on purpose** (`entryAllowed` in `desktop/plugin.js`): the sidebar
@@ -40,10 +42,16 @@ whole muses canvas stack.
   proposals or links against `<hermes root>/profiles/muses/canvas` or `<hermes root>/canvas`.
 - **Never symlink `profiles/muses/canvas` to the default board.** The two boards share
   nothing, by design: separate state, assets, proposals, heartbeat, owner and signing key.
+- **Board traffic is profile-scoped by the page, never by the SDK.** Every REST request and the
+  canvas frame URL carry `profile=muses` and the token as **`ct`**. Never key the token `token` (the
+  gateway strips that name before forwarding) and never route board traffic through `ctx.rest` (it
+  follows the tab's *selected* profile, so an open canvas would break the moment the window
+  switches profile). Pinned by `tests/frontend/harness.html`.
 - **Editing `desktop/plugin.js` is a live deploy** (the Webapp reconciles within ~5 s and
-  hot-reloads the plugin in every open Webapp). `dashboard/plugin_api.py`, `__init__.py`,
-  `paths.py` and `agent.py` need a gateway restart — a restart that also interrupts the launch
-  profile. Say so first; never restart it on your own.
+  hot-reloads the plugin in every open Webapp). `dashboard/plugin_api.py` is live too: the muses
+  plugin host re-imports it when its source digest changes. `__init__.py`, `paths.py` and `agent.py`
+  need a gateway restart — a restart that also interrupts the launch profile. Say so first; never
+  restart it on your own.
 - Sidebar text is exactly `Muses-Canvas` (codicon `symbol-color`); the launch profile's own
   hermes-canvas next to it is exactly `Hermes-Canvas` (codicon `debug-breakpoint-log`). Do not
   "fix" either name.
@@ -57,8 +65,8 @@ Run both python layers and paste the counts (from an environment without a stray
 
 ```bash
 <hermes root>/hermes-agent/venv/bin/python tests/test_agent_gate.py          # 16/16
-<hermes root>/hermes-agent/venv/bin/python tests/test_plugin_api.py --live   # 38/38 (40 with a sibling hermes-canvas)
-tests/frontend/build.sh /tmp/muses-canvas-harness                            # then open harness.html in a browser: PASS 38/38
+<hermes root>/hermes-agent/venv/bin/python tests/test_plugin_api.py --live   # 42/42 (44 with a sibling hermes-canvas)
+tests/frontend/build.sh /tmp/muses-canvas-harness                            # then open harness.html in a browser: PASS 40/40
 ```
 
 If you touched the gate, also load the package with the real manager under two scratch homes

@@ -1,29 +1,33 @@
 """muses-canvas backend: the muses profile's board, served to the Hermes Webapp.
 
-Why a plugin of its own
------------------------
-The Webapp is hosted by the launch (default) profile's gateway, and its plugin REST
-door is pinned to that profile: ``/api/plugins/<name>/`` mounts only plugins installed
-in the launch home, and a canvas half resolves its board from ``$HERMES_HOME`` — the
-gateway's own home, whichever profile the browser tab is on. So the Webapp could never
-reach the muses profile's canvas directory through hermes-canvas: that plugin serves the
-default board. This plugin is the bridge. It is a dashboard + desktop half installed in
-the launch home that serves ONE fixed board::
+One package, one install
+------------------------
+The package lives in the muses profile alone (``profiles/muses/plugins/muses-canvas``). The Webapp
+is hosted by the launch profile's gateway, which imports dashboard plugin code for that one
+profile; a request scoped to another served profile — ``?profile=muses`` — gets that profile's own
+plugins, run in that profile's own plugin host (``hermes_cli/web_server_plugin_profiles.py``).
+So the desktop half names its scope on every request, the gateway forwards each one to the muses
+plugin host, and this module runs there with ``HERMES_HOME=profiles/muses``. Nothing of this plugin
+is installed in the launch home and no launch-home config names it.
 
-    <root>/profiles/muses/canvas
+What the forwarding means for this module
+-----------------------------------------
+* The gateway strips its own query credentials before forwarding, and ``token`` is one of their
+  names — the canvas token therefore travels as ``ct`` (:data:`TOKEN_KEY`). A ``token`` that does
+  reach this module (an in-process mount, a board opened straight in a tab) is still honoured.
+* The gateway buffers the answer and serves it from its own origin: ``Set-Cookie`` would be dropped
+  (none is set); every other header — the canvas document's CSP included — survives.
+* The board is resolved from the serving process's ``$HERMES_HOME``: under the muses plugin host
+  that is ``profiles/muses/canvas`` itself; mounted in-process in the launch home it is the same
+  directory reached as ``<root>/profiles/muses/canvas``. It is a constant (:data:`BOARD_PROFILE`),
+  never a request parameter: no route takes a profile or a path, so nothing a browser sends can
+  point this plugin at another directory.
 
-— exactly the directory the muses profile's own agent half (its clone of hermes-canvas:
-``canvas_read`` / ``canvas_propose`` / the four board<->session hooks) reads and writes.
-
-Two halves, one directory. The muses agent proposes into ``proposals/``; this plugin hands
-the proposals to the canvas and saves the board back to ``state.json``; the muses hooks read
-the heartbeat (``last-poll.json``) and the board owner (``links.json``) this plugin writes.
-Assets, the signing key, proposals and the session status all live in that same directory,
-so the default board and the muses board never share a file and a token minted for one is
-worthless on the other.
-
-The board is a constant (:data:`BOARD_PROFILE`), never a request parameter: no route takes
-a profile or a path, so nothing a browser sends can point this plugin at another directory.
+Two halves, one directory. The muses agent proposes into ``proposals/``; this plugin hands the
+proposals to the canvas and saves the board back to ``state.json``; the muses hooks read the
+heartbeat (``last-poll.json``) and the board owner (``links.json``) this plugin writes. Assets, the
+signing key, proposals and the session status all live in that same directory, so the default board
+and the muses board never share a file and a token minted for one is worthless on the other.
 
 Forked from hermes-canvas 1.6.1 ``dashboard/plugin_api.py``. The two are meant to diverge.
 """
@@ -39,14 +43,27 @@ import secrets
 import time
 from pathlib import Path
 
-from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 #: The one profile whose board this plugin serves. A constant on purpose: the board
 #: directory is derived from it, never read from a request.
 BOARD_PROFILE = "muses"
 
+#: The query key that carries the canvas token. Not ``token``: the gateway treats that name as one
+#: of its own credentials and strips it before forwarding a request to a plugin host
+#: (``_GATEWAY_QUERY_KEYS`` in ``hermes_cli/web_server_plugin_profiles.py``).
+TOKEN_KEY = "ct"
+
 router = APIRouter()
+
+
+def _canvas_token(
+    ct: str | None = Query(None),
+    token: str | None = Query(None),
+) -> str | None:
+    """The canvas token off the query: ``ct``, else a legacy ``token`` that reached this module."""
+    return ct or token
 
 #: The canvas is served as its OWN document, not a srcdoc frame. A srcdoc frame inherits the
 #: host page's CSP — and the Webapp's page policy has no ``'unsafe-inline'`` (only the trusted
@@ -91,7 +108,8 @@ _MIME_BY_EXT = {
 
 
 def _home() -> Path:
-    """``$HERMES_HOME`` of the process serving this plugin (the launch profile's home)."""
+    """``$HERMES_HOME`` of the process serving this plugin: the muses plugin host's, or the
+    launch profile's when the module is mounted in-process."""
     return Path(os.environ.get("HERMES_HOME", Path.home() / ".hermes"))
 
 
@@ -201,15 +219,15 @@ async def get_canvas() -> JSONResponse:
 async def issue_token() -> dict:
     """Hand the desktop half a token to put on the frame URL.
 
-    The desktop half fetches this itself (same-origin, cookie-authenticated) rather than over
-    ``ctx.rest``: the plugin SDK scopes ``ctx.rest`` to the tab's active profile, and a request
-    that names a profile other than the launch one is refused before it reaches this route.
+    The desktop half fetches this itself (same-origin, cookie-authenticated) with the plugin's
+    scope on the query: an open canvas page must keep working whichever profile the tab switches
+    to, so it does not ride ``ctx.rest`` (which follows the tab's selected profile).
     """
     return {"ok": True, "token": _mint(), "ttl": TOKEN_TTL, "board": BOARD_PROFILE}
 
 
 @router.get("/view")
-async def view_canvas(token: str | None = Query(None)) -> HTMLResponse:
+async def view_canvas(token: str | None = Depends(_canvas_token)) -> HTMLResponse:
     """Serve the canvas as a standalone document with its own CSP.
 
     The desktop half points its iframe at this route on the Webapp: an iframe ``src`` loads a
@@ -244,7 +262,7 @@ async def view_canvas(token: str | None = Query(None)) -> HTMLResponse:
 @router.post("/asset")
 async def upload_asset(
     file: UploadFile = File(...),
-    token: str | None = Query(None),
+    token: str | None = Depends(_canvas_token),
     name: str | None = Query(None),
 ) -> JSONResponse:
     """Store an untouched pasted image and return the name the canvas should reference.
@@ -276,12 +294,12 @@ async def upload_asset(
         "name": target.name,
         "size": len(raw),
         "mime": mime,
-        "url": f"asset/{target.name}?token={token}",
+        "url": f"asset/{target.name}?{TOKEN_KEY}={token}",
     }, headers=CORS_OPAQUE)
 
 
 @router.get("/asset/{name}")
-async def get_asset(name: str, token: str | None = Query(None)) -> Response:
+async def get_asset(name: str, token: str | None = Depends(_canvas_token)) -> Response:
     """Serve one stored original. ``<img src>`` needs no CORS, only the token in the query."""
     _require(token)
     if not _ASSET_NAME.match(name):
@@ -299,7 +317,7 @@ async def get_asset(name: str, token: str | None = Query(None)) -> Response:
 
 
 @router.get("/state")
-async def get_state(token: str | None = Query(None)) -> JSONResponse:
+async def get_state(token: str | None = Depends(_canvas_token)) -> JSONResponse:
     """The board's last saved shapes, or ``null`` when the agent's ``__INITIAL__`` is authoritative."""
     _require(token)
     path = _state_path()
@@ -318,7 +336,7 @@ async def get_state(token: str | None = Query(None)) -> JSONResponse:
 
 
 @router.post("/state")
-async def put_state(request: Request, token: str | None = Query(None)) -> JSONResponse:
+async def put_state(request: Request, token: str | None = Depends(_canvas_token)) -> JSONResponse:
     """Persist the board's shapes. Atomic write: a torn save must never replace a good board."""
     _require(token)
     try:
@@ -339,7 +357,7 @@ async def put_state(request: Request, token: str | None = Query(None)) -> JSONRe
 
 
 @router.delete("/state")
-async def clear_state(token: str | None = Query(None)) -> JSONResponse:
+async def clear_state(token: str | None = Depends(_canvas_token)) -> JSONResponse:
     """Drop the saved board so the agent's freshly written ``__INITIAL__`` wins again."""
     _require(token)
     _state_path().unlink(missing_ok=True)
@@ -384,7 +402,7 @@ def list_pending_proposals() -> list[dict]:
 
 
 @router.get("/proposals")
-async def get_proposals(token: str | None = Query(None)) -> JSONResponse:
+async def get_proposals(token: str | None = Depends(_canvas_token)) -> JSONResponse:
     """Proposals the canvas has not applied yet; it picks them up on its next 4s poll.
 
     Also carries the session status light, so the existing 4s poll costs no extra request.
@@ -409,7 +427,7 @@ async def get_proposals(token: str | None = Query(None)) -> JSONResponse:
 
 
 @router.post("/link")
-async def link_session(request: Request, token: str | None = Query(None)) -> JSONResponse:
+async def link_session(request: Request, token: str | None = Depends(_canvas_token)) -> JSONResponse:
     """The canvas page opened in a session: remember which one, so the muses hooks know who to feed.
 
     One owner per board. The desktop half only sends a session that belongs to the muses profile
@@ -437,7 +455,7 @@ async def link_session(request: Request, token: str | None = Query(None)) -> JSO
 
 
 @router.post("/proposals/{pid}/ack")
-async def ack_proposal(pid: str, token: str | None = Query(None)) -> JSONResponse:
+async def ack_proposal(pid: str, token: str | None = Depends(_canvas_token)) -> JSONResponse:
     """The canvas applied the proposal: the inbox entry is done."""
     _require(token)
     path = _proposal_path(pid)
@@ -463,6 +481,8 @@ async def status() -> dict:
         "ok": True,
         "board": BOARD_PROFILE,
         "board_dir": str(_canvas_dir()),
+        "home": str(_home()),
+        "served_by": "plugin-host" if os.environ.get("HERMES_PLUGIN_HOST_PROCESS") else "in-process",
         "canvas_exists": path.exists(),
         "canvas_path": str(path),
         "canvas_mtime": path.stat().st_mtime if path.exists() else None,

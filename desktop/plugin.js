@@ -1,6 +1,7 @@
-// Muses-Canvas 插件 v0.2.1 — 独立插件，服务 muses profile 的画布板
-// 与 hermes-canvas 并列、互不共享：REST 走 /api/plugins/muses-canvas/*，板目录固定为
-// <root>/profiles/muses/canvas（与 muses 自己的 canvas_read / canvas_propose / hooks 同目录）。
+// Muses-Canvas 插件 v0.3.0 — 独立插件，服务 muses profile 的画布板，只装在 muses profile 里。
+// 与 hermes-canvas 并列、互不共享：REST 走 /api/plugins/muses-canvas/*，由 muses 自己的 plugin host
+// 提供（网关按请求上的 ?profile=muses 转发），板目录是 profiles/muses/canvas（与 muses 自己的
+// canvas_read / canvas_propose / hooks 同目录）。根 home 里不装任何东西。
 // 无 CDN 兜底：通道故障直接报错暴露问题，不静默降级。
 // 读板：由 muses 的 agent 半边 canvas_read 直读 state.json，画布没有回传按钮。
 // 与 hermes-canvas 1.6.1 的 desktop/plugin.js 同源，两边按需各自演进。
@@ -14,6 +15,15 @@ const API = 'api/plugins/muses-canvas/'
 // 板主必须是这个 profile 的会话：muses 的 hooks 只给本 profile 的会话附带板面摘要，
 // 别的 profile 的焦点会话登记上去没人读，还会挡住真正的板主——所以前端就门控。
 const BOARD_PROFILE = 'muses'
+// 本插件只装在 muses profile 里：REST 由 muses 自己的 plugin host 提供，网关按请求上的
+// ?profile=muses 转发过去。作用域写死在这里、不跟着标签页走（不走 ctx.rest：它按当前选中的
+// profile 加作用域，页面开着时切到别的会话就会打错地方）。令牌的键是 ct 而不是 token：
+// 网关把 token 当自己的凭据名，转发前会剥掉。
+const SCOPE = 'profile=' + BOARD_PROFILE
+const TOKEN_KEY = 'ct'
+// 某条请求的 query：作用域 + 令牌（+ 可选的附加项）
+const query = (token, extra) =>
+  [SCOPE, TOKEN_KEY + '=' + encodeURIComponent(token || '')].concat(extra ? [extra] : []).join('&')
 
 function CanvasPage({ ctx }) {
   const [state, setState] = useState('loading')
@@ -66,7 +76,7 @@ function CanvasPage({ ctx }) {
       if (sid === linkedRef.current || !tokenRef.current) return
       linkedRef.current = sid
       setBound('')
-      fetch(`${API}link?token=${encodeURIComponent(tokenRef.current)}`, {
+      fetch(`${API}link?${query(tokenRef.current)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ session_id: sid }),
@@ -86,10 +96,11 @@ function CanvasPage({ ctx }) {
   const applySrc = (token) => {
     if (!frameRef.current) return
     const url = new URL(API + 'view', location.href)
+    url.searchParams.set('profile', BOARD_PROFILE)
     url.searchParams.set('t', String(Date.now()))
     // The frame is an opaque origin (sandbox="allow-scripts"), so it cannot ride the session
     // cookie. This token is what lets it POST originals and save board state.
-    if (token) url.searchParams.set('token', token)
+    if (token) url.searchParams.set(TOKEN_KEY, token)
     frameRef.current.removeAttribute('srcdoc')
     frameRef.current.src = url.href
     setSrc('SERVER · ' + new Date().toLocaleTimeString())
@@ -109,14 +120,14 @@ function CanvasPage({ ctx }) {
     setState('loading')
     setErr('')
     if (isBrowserHost()) {
-      // 同源顶层页自己铸 token（带 cookie）。不走 ctx.rest：SDK 会把 ctx.rest 按当前标签页的
-      // profile 加 ?profile=，而本插件的 REST 固定在启动 profile 的网关上，带 ?profile=muses
-      // 的请求在到达路由前就被拒（404）。
+      // 同源顶层页自己铸 token（带 cookie），请求自带 muses 作用域：网关把它转发给 muses 的
+      // plugin host，本插件的后端只在那里运行。不走 ctx.rest：它按标签页当前选中的 profile 加
+      // 作用域，页面开着时切到别的会话就会打错地方。
       try {
-        const r = await fetch(`${API}token`, { credentials: 'same-origin' })
+        const r = await fetch(`${API}token?${SCOPE}`, { credentials: 'same-origin' })
         if (!r.ok) {
           throw new Error(r.status === 404
-            ? '后端未挂载（plugins.enabled 未含 muses-canvas，或首请求尚未触发挂载）'
+            ? '后端未挂载（muses profile 的 plugins.enabled 未含 muses-canvas，或它的 plugin host 不可用）'
             : 'HTTP ' + r.status)
         }
         const j = await r.json()
@@ -159,11 +170,7 @@ function CanvasPage({ ctx }) {
             ev.source && ev.source.postMessage({ __hermesCanvasRpcResult: true, id: d.id, ...body }, '*')
           } catch (e) { /* 窗口已走 */ }
         }
-        const q = (extra) => {
-          const parts = [`token=${encodeURIComponent(tokenRef.current || '')}`]
-          if (extra) parts.push(extra)
-          return parts.join('&')
-        }
+        const q = (extra) => query(tokenRef.current, extra)
         try {
           linkIfChanged()
           if (d.op === 'asset') {

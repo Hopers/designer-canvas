@@ -119,34 +119,40 @@ def run_isolated() -> None:
         r = c.get("/api/plugins/muses-canvas/token")
         tok = r.json().get("token", "")
         check("/token → 200 with token + board=muses", r.status_code == 200 and tok and r.json().get("board") == "muses")
-        r = c.get("/api/plugins/muses-canvas/state", params={"token": tok})
+        r = c.get("/api/plugins/muses-canvas/state", params={"ct": tok})
         check("GET /state with token → 200 state=null (fresh board)", r.status_code == 200 and r.json()["state"] is None)
         r = c.get("/api/plugins/muses-canvas/state")
-        check("GET /state without token → 401", r.status_code == 401)
+        check("GET /state with the query the gateway forwards ('token' stripped, no ct) → 401", r.status_code == 401)
+        r = c.get("/api/plugins/muses-canvas/state", params={"token": tok})
+        check("legacy ?token= is still honoured when it reaches the module (in-process mount)", r.status_code == 200)
+        check("the canvas token key is not one of the gateway's stripped query names",
+              mod.TOKEN_KEY == "ct" and mod.TOKEN_KEY not in {"token", "ticket", "internal", "display_ticket", "attach", "profile"})
 
         # 4. State round-trip lands in the muses directory only.
         payload = {"shapes": [{"id": "shape:a", "type": "geo", "x": 1, "y": 2, "props": {}}], "assets": []}
-        r = c.post("/api/plugins/muses-canvas/state", params={"token": tok}, json=payload)
+        r = c.post("/api/plugins/muses-canvas/state", params={"ct": tok}, json=payload)
         check("POST /state → 200", r.status_code == 200 and r.json()["ok"] is True)
         check("state.json written under profiles/muses/canvas", (board / "state.json").is_file())
         check("decoy default board has no state.json", not (home / "canvas" / "state.json").exists())
-        r = c.get("/api/plugins/muses-canvas/state", params={"token": tok})
+        r = c.get("/api/plugins/muses-canvas/state", params={"ct": tok})
         check("GET /state returns the saved shapes", r.json()["state"]["shapes"][0]["id"] == "shape:a")
-        r = c.post("/api/plugins/muses-canvas/state", params={"token": tok}, json={"nope": 1})
+        r = c.post("/api/plugins/muses-canvas/state", params={"ct": tok}, json={"nope": 1})
         check("POST /state without shapes[] → 400", r.status_code == 400)
-        r = c.request("DELETE", "/api/plugins/muses-canvas/state", params={"token": tok})
+        r = c.request("DELETE", "/api/plugins/muses-canvas/state", params={"ct": tok})
         check("DELETE /state removes it", r.status_code == 200 and not (board / "state.json").exists())
 
         # 5. Asset upload/read lands in the muses assets dir only.
         png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
-        r = c.post("/api/plugins/muses-canvas/asset", params={"token": tok, "name": "paste-test.png"},
+        r = c.post("/api/plugins/muses-canvas/asset", params={"ct": tok, "name": "paste-test.png"},
                    files={"file": ("paste-test.png", io.BytesIO(png), "image/png")})
         check("POST /asset → 200 with name", r.status_code == 200 and r.json()["name"] == "paste-test.png")
+        check("the asset URL handed back carries the token as ct, never as token",
+              "?ct=" in r.json()["url"] and "?token=" not in r.json()["url"], r.json().get("url", ""))
         check("asset stored under profiles/muses/canvas/assets", (board / "assets" / "paste-test.png").read_bytes() == png)
         check("decoy default board has no assets dir", not (home / "canvas" / "assets").exists())
-        r = c.get("/api/plugins/muses-canvas/asset/paste-test.png", params={"token": tok})
+        r = c.get("/api/plugins/muses-canvas/asset/paste-test.png", params={"ct": tok})
         check("GET /asset/{name} returns the original bytes", r.status_code == 200 and r.content == png)
-        r = c.get("/api/plugins/muses-canvas/asset/..%2F.asset-secret", params={"token": tok})
+        r = c.get("/api/plugins/muses-canvas/asset/..%2F.asset-secret", params={"ct": tok})
         check("GET /asset with traversal-ish name → 404 (no secret leak)", r.status_code == 404)
 
         # 6. Signing isolation: a token minted by another board (same code, other root+secret)
@@ -158,9 +164,9 @@ def run_isolated() -> None:
         other_app.include_router(other.router, prefix="/api/plugins/muses-canvas")
         oc = TestClient(other_app)
         other_tok = as_home(other_home, lambda: oc.get("/api/plugins/muses-canvas/token").json()["token"])
-        r = as_home(home, lambda: c.get("/api/plugins/muses-canvas/state", params={"token": other_tok}))
+        r = as_home(home, lambda: c.get("/api/plugins/muses-canvas/state", params={"ct": other_tok}))
         check("token from another board → 401 here", r.status_code == 401)
-        r = as_home(other_home, lambda: oc.get("/api/plugins/muses-canvas/state", params={"token": tok}))
+        r = as_home(other_home, lambda: oc.get("/api/plugins/muses-canvas/state", params={"ct": tok}))
         check("our token → 401 on the other board", r.status_code == 401)
         if SIBLING_DEFAULT_API.is_file():
             spec = importlib.util.spec_from_file_location("hermes_dashboard_plugin_hermes-canvas", SIBLING_DEFAULT_API)
@@ -171,7 +177,7 @@ def run_isolated() -> None:
             sib_app.include_router(sib.router, prefix="/api/plugins/hermes-canvas")
             sc = TestClient(sib_app)
             sib_tok = as_home(home, lambda: sc.get("/api/plugins/hermes-canvas/token").json()["token"])
-            r = as_home(home, lambda: c.get("/api/plugins/muses-canvas/state", params={"token": sib_tok}))
+            r = as_home(home, lambda: c.get("/api/plugins/muses-canvas/state", params={"ct": sib_tok}))
             check("hermes-canvas (default board) token → 401 on muses board", r.status_code == 401)
             r = as_home(home, lambda: sc.get("/api/plugins/hermes-canvas/state", params={"token": tok}))
             check("muses board token → 401 on hermes-canvas default board", r.status_code == 401)
@@ -183,29 +189,31 @@ def run_isolated() -> None:
         (board / "proposals" / "p1.json").write_text(json.dumps(prop), encoding="utf-8")
         (board / "proposals" / ".torn.json.tmp").write_text("{", encoding="utf-8")
         (board / "session-status.json").write_text(json.dumps({"state": "done", "detail": "ok"}), encoding="utf-8")
-        r = c.get("/api/plugins/muses-canvas/proposals", params={"token": tok})
+        r = c.get("/api/plugins/muses-canvas/proposals", params={"ct": tok})
         body = r.json()
         check("GET /proposals lists the pending proposal", r.status_code == 200 and [p["id"] for p in body["proposals"]] == ["p1"])
         check("GET /proposals carries the session status light", body["status"] and body["status"]["state"] == "done")
         check("GET /proposals writes last-poll.json (heartbeat) under muses board",
               (board / "last-poll.json").is_file() and not (home / "canvas" / "last-poll.json").exists())
-        r = c.post("/api/plugins/muses-canvas/proposals/p1/ack", params={"token": tok})
+        r = c.post("/api/plugins/muses-canvas/proposals/p1/ack", params={"ct": tok})
         check("POST /proposals/{id}/ack deletes the file", r.status_code == 200 and not (board / "proposals" / "p1.json").exists())
-        r = c.post("/api/plugins/muses-canvas/proposals/bad%20id/ack", params={"token": tok})
+        r = c.post("/api/plugins/muses-canvas/proposals/bad%20id/ack", params={"ct": tok})
         check("POST /proposals/{bad id}/ack → 400", r.status_code == 400)
 
         # 8. Board owner registration.
-        r = c.post("/api/plugins/muses-canvas/link", params={"token": tok}, json={"session_id": "local-abc123"})
+        r = c.post("/api/plugins/muses-canvas/link", params={"ct": tok}, json={"session_id": "local-abc123"})
         check("POST /link → 200 and links.json under muses board",
               r.status_code == 200 and json.loads((board / "links.json").read_text())["session_id"] == "local-abc123"
               and not (home / "canvas" / "links.json").exists())
-        r = c.post("/api/plugins/muses-canvas/link", params={"token": tok}, json={"session_id": "../x"})
+        r = c.post("/api/plugins/muses-canvas/link", params={"ct": tok}, json={"session_id": "../x"})
         check("POST /link with bad session_id → 400", r.status_code == 400)
 
         # 9. Status names the board.
         s = c.get("/api/plugins/muses-canvas/status").json()
         check("/status reports board=muses and the profiles/muses/canvas path",
               s["board"] == "muses" and s["board_dir"] == str(board) and s["canvas_exists"] is True)
+        check("/status names the serving home and how it was served", s["home"] == str(home) and s["served_by"] == "in-process",
+              s.get("home", "") + " " + s.get("served_by", ""))
 
         # 10. No route reaches any other profile's directory.
         for p in ("/api/plugins/muses-canvas/themis/view", "/api/plugins/muses-canvas/profiles/themis/canvas/view",
@@ -222,7 +230,7 @@ def run_isolated() -> None:
         before = snapshot(board)
         c.get("/api/plugins/muses-canvas/view")
         c.get("/api/plugins/muses-canvas/token")
-        c.get("/api/plugins/muses-canvas/state", params={"token": tok})
+        c.get("/api/plugins/muses-canvas/state", params={"ct": tok})
         c.get("/api/plugins/muses-canvas/status")
         check("read routes (/view /token /state GET /status) change nothing on disk", snapshot(board) == before)
         check("existing .asset-secret is read, never rewritten",
@@ -258,7 +266,7 @@ def run_live(root: Path | None = None) -> None:
     size = len(r.content)
     check("LIVE /view → 200 serving the real muses canvas.html (≥3 MB)", r.status_code == 200 and size > 3_000_000, f"{size} bytes")
     tok = c.get("/api/plugins/muses-canvas/token").json()["token"]
-    r = c.get("/api/plugins/muses-canvas/state", params={"token": tok})
+    r = c.get("/api/plugins/muses-canvas/state", params={"ct": tok})
     check("LIVE GET /state → 200", r.status_code == 200, f"state={'present' if r.json().get('state') else 'null'}")
     s = c.get("/api/plugins/muses-canvas/status").json()
     check("LIVE /status → board=muses", s["board"] == "muses", s["board_dir"])

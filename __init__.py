@@ -1,6 +1,7 @@
 """muses-canvas — the muses profile's infinite canvas in one package.
 
-Webapp half (mounted only from the launch profile's home, ``<root>/plugins``):
+Webapp half (served to the Webapp by the muses plugin host: the page scopes every request with
+``?profile=muses`` and the gateway forwards it here — nothing is installed in the launch home):
 ``dashboard/plugin_api.py`` → ``/api/plugins/muses-canvas/*`` and ``desktop/plugin.js`` → the
 ``/muses-canvas`` sidebar page.
 
@@ -8,8 +9,8 @@ Agent half (registered only when the muses profile's own manager loads this pack
 ``agent.py`` → ``canvas_read`` / ``canvas_propose`` / ``canvas_write`` and the four board<->session
 hooks.
 
-Both halves serve one directory, ``<root>/profiles/muses/canvas``. The location of the install
-decides which half is live — see ``paths.agent_half_active``.
+Both halves serve one directory, ``<root>/profiles/muses/canvas``, from the one install in
+``<root>/profiles/muses/plugins/muses-canvas`` — see ``paths.agent_half_active``.
 """
 
 from typing import Any
@@ -23,7 +24,7 @@ def register(ctx: Any) -> None:
     """Agent-side registration protocol (``plugins_loader`` requires the hook).
 
     Location decides the half. Under the muses profile this registers the tools and hooks; under
-    the launch profile (the Webapp's install) and under any other profile it returns before
+    the launch profile and under any other profile it returns before
     touching ``ctx`` — no tools, no hooks, nothing that could read another profile's ``canvas/``
     or claim the muses board for a session that is not muses.
     """

@@ -1,18 +1,19 @@
 """Where this plugin's board and profile are — the vocabulary shared by the agent half.
 
-One package, one board, two install locations:
+One package, one install, one board — ``<hermes root>/profiles/muses/plugins/muses-canvas``:
 
-* ``<hermes root>/plugins/muses-canvas`` — the copy the Webapp mounts (dashboard + desktop). The
-  Webapp only routes plugins installed in the launch profile's home, so this copy must sit there.
-* ``<hermes root>/profiles/muses/plugins/muses-canvas`` — the copy the muses agent loads. It
-  registers the tools and hooks, because the profile whose manager loads it is the board's own.
+* the muses profile's own manager loads it and registers the tools and hooks, because the profile
+  whose manager loads it is the board's own;
+* the Webapp reaches its dashboard + desktop halves through the muses plugin host: the gateway
+  forwards ``?profile=muses`` requests for this plugin to that profile's own copy (the profile's
+  copy wins a same-name conflict with anything in ``<root>/plugins``).
 
 The agent half is gated on that one fact (``agent_half_active``): the same code registers nothing
 when any other profile's manager loads it, so the launch profile never holds canvas tools bound to
 the muses board, nor a hook that could claim the board for one of its sessions.
 
 The dashboard half (``dashboard/plugin_api.py``) keeps its own copy of the root derivation on
-purpose: it is imported as a standalone module by the Webapp and must load without this package.
+purpose: it is imported as a standalone module by the plugin host and must load without this package.
 ``tests/test_agent_gate.py`` asserts the two agree.
 """
 
