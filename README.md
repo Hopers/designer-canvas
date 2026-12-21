@@ -3,6 +3,12 @@
 **Muses-Canvas** — the muses profile's infinite canvas, served to the Hermes Webapp as its own
 sidebar page (`/muses-canvas`) with its own REST namespace (`/api/plugins/muses-canvas/*`).
 
+GitHub repo: **`Hopers/designer-canvas`** (this folder). Plugin id and REST namespace stay
+`muses-canvas` — the id is what the Webapp has mounted and what the user enabled; the repo name is
+the product name. Since 2026-12-21 the **muses** profile maintains this repo and its own board
+(its skill `infinite-canvas-muses` is the usage + maintenance manual); the default profile's
+Hermes-Canvas (repo `hermes-canvas-plugin`) is a separate branch.
+
 It is the Webapp-side half of a board that the **muses** profile's agent already owns: the plugin
 reads and writes exactly one directory, `<hermes root>/profiles/muses/canvas`, which is where that
 profile's clone of [hermes-canvas](https://github.com/Hopers/hermes-canvas-plugin) runs

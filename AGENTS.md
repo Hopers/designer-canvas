@@ -4,6 +4,10 @@ You are working with `muses-canvas`: the Hermes Webapp's window onto the **muses
 profile's infinite canvas. Read README.md first; this file is the short list of things
 an agent must not get wrong.
 
+Repo: `Hopers/designer-canvas` (plugin id `muses-canvas`). Maintained by the muses profile
+since 2026-12-21 — its own skill `profiles/muses/skills/self-built/infinite-canvas-muses/`
+is the usage + maintenance manual for the whole muses canvas stack.
+
 ## What this plugin is, and is not
 
 - It is a **dashboard + desktop** plugin: `dashboard/plugin_api.py` (mounted by the Webapp
