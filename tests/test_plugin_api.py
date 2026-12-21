@@ -232,14 +232,24 @@ def run_isolated() -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def run_live() -> None:
-    """Read-only against the real board. No /proposals (heartbeat), no /link, no POST."""
+def _live_snapshot(board: Path) -> dict[str, tuple[int, int]]:
+    """Board files minus the ones the user's own open page keeps writing (heartbeat, owner, status
+    light) — those churn every few seconds from the live Webapp and say nothing about our reads."""
+    volatile = {"last-poll.json", "links.json", "session-status.json"}
+    return {k: v for k, v in snapshot(board).items() if k not in volatile}
+
+
+def run_live(root: Path | None = None) -> None:
+    """Read-only against the real board. No /proposals (heartbeat), no /link, no POST.
+
+    *root* is the hermes root captured before run_isolated() (which leaves HERMES_HOME pointing
+    at its scratch dir)."""
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    root = Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
+    root = root or Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
     boards = {"muses": root / "profiles" / "muses" / "canvas", "default": root / "canvas"}
-    before = {k: snapshot(v) for k, v in boards.items()}
+    before = {k: _live_snapshot(v) for k, v in boards.items()}
     mod = load_api(root, "hermes_dashboard_plugin_muses-canvas_live")
     app = FastAPI()
     app.include_router(mod.router, prefix="/api/plugins/muses-canvas")
@@ -253,14 +263,15 @@ def run_live() -> None:
     s = c.get("/api/plugins/muses-canvas/status").json()
     check("LIVE /status → board=muses", s["board"] == "muses", s["board_dir"])
     time.sleep(0.05)
-    check("LIVE: muses canvas dir unchanged (no file created/modified)", snapshot(boards["muses"]) == before["muses"])
-    check("LIVE: default canvas dir unchanged", snapshot(boards["default"]) == before["default"])
+    check("LIVE: muses canvas dir unchanged (no file created/modified)", _live_snapshot(boards["muses"]) == before["muses"])
+    check("LIVE: default canvas dir unchanged", _live_snapshot(boards["default"]) == before["default"])
 
 
 if __name__ == "__main__":
+    live_root = Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
     run_isolated()
     if "--live" in sys.argv:
-        run_live()
+        run_live(live_root)
     failed = [n for ok, n in RESULTS if not ok]
     print(f"\n{len(RESULTS) - len(failed)}/{len(RESULTS)} passed")
     sys.exit(1 if failed else 0)
