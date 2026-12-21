@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import json
 import os
 import shutil
 import sys
@@ -158,6 +159,32 @@ def main() -> int:
                   as_home(muses_home, lambda: (get_hermes_home(), paths2.agent_half_active())) == (muses_home, True))
             check("paths.board_dir() == <root>/profiles/muses/canvas under the launch home",
                   as_home(scratch, lambda: paths2.board_dir()) == board)
+        # ── 5. the status hook: board owner only, first line as PLAIN text ──────────────────────
+        agent_mod = registered(muses_home, "hooktext")[2]
+        sid = "local-gate-test"
+
+        def run_hook() -> dict:
+            board.mkdir(parents=True, exist_ok=True)  # the test plays the page: it owns the board dir
+            (board / "links.json").write_text(json.dumps({"session_id": sid}), encoding="utf-8")
+            agent_mod._hook_post_llm_call(
+                session_id=sid,
+                assistant_response="\n\n**一个仓库**、`一个插件`、[一块板](https://example.test) *斜* __粗__ designer_canvas\n第二行",
+            )
+            return json.loads((board / "session-status.json").read_text(encoding="utf-8"))
+
+        status = as_home(muses_home, run_hook)
+        check("post_llm_call writes the board owner's status",
+              status.get("state") == "done" and status.get("session_id") == sid, str(status)[:80])
+        check("…with the first line as plain text (no markdown marks, underscores in words kept)",
+              status.get("detail") == "一个仓库、一个插件、一块板 斜 粗 designer_canvas", str(status.get("detail")))
+
+        def run_unbound() -> bool:
+            (board / "links.json").write_text(json.dumps({"session_id": "local-someone-else"}), encoding="utf-8")
+            os.remove(board / "session-status.json")
+            agent_mod._hook_post_llm_call(session_id=sid, assistant_response="x")
+            return (board / "session-status.json").exists()
+
+        check("…and nothing for a session that is not the board owner", as_home(muses_home, run_unbound) is False)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)  # mkdtemp result: this test's own directory only
 

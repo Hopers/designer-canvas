@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
 import time
 from pathlib import Path
@@ -548,11 +549,35 @@ def _link_session(session_id: str) -> None:
         _write_json(path, doc)
 
 
+_MD_MARKS = re.compile(
+    r"!\[[^\]]*\]\([^)]*\)"       # ![alt](url) -> gone
+    r"|\[([^\]]+)\]\([^)]*\)"     # [text](url) -> text
+    r"|```[\s\S]*?```"            # fenced block -> gone
+    r"|`([^`]*)`"                 # `code` -> code
+    r"|\*\*\*|___"                # bold+italic
+    r"|\*\*|__"                   # bold
+    r"|(?<!\w)\*|\*(?!\w)"        # italic * (never inside a word)
+    r"|(?<!\w)_|_(?!\w)"          # italic _ (designer_canvas stays)
+    r"|^\s{0,3}#{1,6}\s+"         # heading
+    r"|^\s{0,3}>\s?"              # blockquote
+    r"|^\s{0,3}[-*+]\s+"          # bullet
+    r"|^\s{0,3}\d+\.\s+"          # numbered item
+    r"|[ \t]{2,}",                # collapsed whitespace
+    re.M,
+)
+
+
+def _plain_text(text: str) -> str:
+    """Markdown -> plain text for the canvas AGENT strip, which renders text, not markdown."""
+    out = _MD_MARKS.sub(lambda m: next((g for g in m.groups() if g), ""), text or "")
+    return re.sub(r"[ \t]+", " ", out).strip()
+
+
 def _set_status(state: str, detail: str = "", session_id: str = "") -> None:
     """状态灯的数据源：画布从 /proposals 里顺带读走。"""
     _write_json(_status_path(), {
         "state": state,
-        "detail": (detail or "")[:200],
+        "detail": _plain_text(detail)[:200],
         "session_id": session_id,
         "updatedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ"),
     })
