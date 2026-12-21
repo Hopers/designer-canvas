@@ -40,7 +40,7 @@ is the usage + maintenance manual for the whole muses canvas stack.
 Run both test layers and paste the counts:
 
 ```bash
-<hermes root>/hermes-agent/venv/bin/python tests/test_plugin_api.py --live
+`<hermes root>/hermes-agent/venv/bin/python tests/test_plugin_api.py --live`
 tests/frontend/build.sh /tmp/muses-canvas-harness muses-canvas   # then open harness.html in a browser
 ```
 

@@ -237,7 +237,7 @@ def run_live() -> None:
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    root = Path("<hermes root>")
+    root = Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
     boards = {"muses": root / "profiles" / "muses" / "canvas", "default": root / "canvas"}
     before = {k: snapshot(v) for k, v in boards.items()}
     mod = load_api(root, "hermes_dashboard_plugin_muses-canvas_live")

@@ -6,12 +6,12 @@
 # is opened with ?plugin=<name>. Nothing here touches the live Webapp or any board.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
-NM=${CANVAS_NODE_MODULES:-<hermes root>/canvas/build/node_modules}
-OUT=${1:-<hermes root>/cache/scratch/canvas-plugin-harness}
+NM=${CANVAS_NODE_MODULES:-$HOME/.hermes/canvas/build/node_modules}
+OUT=${1:-$HOME/.hermes/cache/scratch/canvas-plugin-harness}
 shift 2>/dev/null || true
 mkdir -p "$OUT"
 for name in "$@"; do
-  src=<hermes root>/plugins/$name/desktop/plugin.js
+  src=${HERMES_HOME:-$HOME/.hermes}/plugins/$name/desktop/plugin.js
   [ -f "$src" ] || { echo "skip $name (no $src)"; continue; }
   NODE_PATH="$NM" "$NM/.bin/esbuild" "$HERE/test-entry.js" --bundle --format=esm \
     --external:@hermes/plugin-sdk --define:process.env.NODE_ENV='"development"' \
