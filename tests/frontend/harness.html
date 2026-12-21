@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>canvas plugin harness</title>
+<style>
+  body { font: 13px/1.5 ui-monospace, monospace; margin: 12px; background: #fff; color: #111; }
+  #a, #b { height: 120px; border: 1px solid #ccc; margin-bottom: 8px; }
+  iframe { pointer-events: none; }
+  #out { white-space: pre-wrap; }
+  .ok { color: #1a7f37; } .bad { color: #c62828; }
+</style>
+</head>
+<body>
+<div id="a"></div>
+<div id="b"></div>
+<pre id="out"></pre>
+<script type="importmap">
+{ "imports": { "@hermes/plugin-sdk": "./sdk-stub.js" } }
+</script>
+<script type="module">
+await (async () => {
+// Self-checking harness for a canvas desktop plugin. Open with ?plugin=muses-canvas|hermes-canvas.
+// Everything runs against stubs: no server, no board, no Webapp. Results land in window.__RESULTS.
+const params = new URLSearchParams(location.search)
+const name = params.get('plugin') || 'muses-canvas'
+const mod = await import(`./${name}.bundle.js`)
+const EXPECT = {
+  'muses-canvas': { ns: 'api/plugins/muses-canvas/', nav: 'Muses-Canvas', icon: 'symbol-color', route: '/muses-canvas', palette: '打开 Muses 画布', header: 'Muses-Canvas', gated: true },
+  'hermes-canvas': { ns: 'api/plugins/hermes-canvas/', nav: 'Hermes-Canvas', icon: 'debug-breakpoint-log', route: '/canvas', palette: '打开无限画布', header: '画布', gated: false },
+}[name]
+const E = EXPECT
+const results = []
+window.__RESULTS = results
+const check = (n, ok, d = '') => { results.push({ ok: !!ok, name: n, detail: String(d) }) }
+const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms))
+window.__test = { focusedSessionId: null, activeSessionId: null, profile: 'default', navigated: [] }
+window.__ERRORS = []
+window.addEventListener('error', (e) => window.__ERRORS.push('error: ' + (e.message || e)))
+window.addEventListener('unhandledrejection', (e) => window.__ERRORS.push('rejection: ' + String((e.reason && e.reason.stack) || e.reason)))
+document.documentElement.dataset.hermesDesktopHost = 'browser'
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
+
+// ---- stubs: fetch (recorded, canned) and the plugin SDK (sdk-stub.js reads window.__test) ----
+const calls = []
+let tokenStatus = 200
+const canned = (url) => {
+  if (url.includes('/token')) return { ok: true, token: 'T', ttl: 1 }
+  if (url.includes('/link')) return { ok: true, session_id: 'x' }
+  if (url.includes('/proposals')) return { ok: true, proposals: [], status: null }
+  if (url.includes('/state')) return { ok: true, state: null }
+  if (url.includes('/asset')) return { ok: true, name: 'a.png' }
+  return null
+}
+window.fetch = async (url, opts = {}) => {
+  const u = String(url)
+  calls.push({ url: u, method: opts.method || 'GET', body: typeof opts.body === 'string' ? opts.body : '' })
+  if (u.includes('/token') && tokenStatus !== 200) return new Response('nope', { status: tokenStatus })
+  const j = canned(u)
+  return new Response(JSON.stringify(j), { status: j ? 200 : 404, headers: { 'Content-Type': 'application/json' } })
+}
+const ctx = {
+  registerMany: (list) => { ctx.items = list },
+  rest: async (p) => { calls.push({ url: 'ctx.rest ' + p, method: 'GET', body: '' }); if (p === '/token') return { ok: true, token: 'T' }; if (p === '/canvas') return { ok: true, html: 'x'.repeat(600) }; return null },
+}
+
+// ---- 1. registration ----
+mod.plugin.register(ctx)
+const items = ctx.items || []
+check('plugin id is ' + name, mod.plugin.id === name)
+check('page route registered at ' + E.route, items[0] && items[0].area === 'routes' && items[0].data.path === E.route)
+const nav = items.find((i) => i.area === 'sidebar.nav')
+check('sidebar nav label is exactly ' + E.nav, nav && nav.data.label === E.nav, nav && nav.data.label)
+check('sidebar nav codicon is ' + E.icon, nav && nav.data.codicon === E.icon, nav && nav.data.codicon)
+check('sidebar nav path → ' + E.route, nav && nav.data.path === E.route)
+const pal = items.find((i) => i.area === 'palette')
+check('palette command label: ' + E.palette, pal && pal.data.label === E.palette)
+pal.data.run()
+check('palette navigates to ' + E.route, window.__test.navigated[0] === E.route)
+
+// ---- 2. mount the page (board owner state: nothing focused) ----
+let root = mod.createRoot(document.getElementById('a'))
+await mod.act(async () => { root.render(mod.createElement(items[0].render)) })
+await mod.act(async () => { await tick(40) })
+const toolbar = () => { const outer = document.getElementById('a').querySelector('div'); return outer ? outer.querySelector('div') : null }
+const text = () => (toolbar() ? toolbar().textContent : '')
+const iframe = () => document.getElementById('a').querySelector('iframe')
+check('toolbar header reads ' + E.header, toolbar() && toolbar().firstChild && toolbar().firstChild.textContent === E.header, toolbar() && toolbar().firstChild && toolbar().firstChild.textContent)
+const src = iframe() ? (iframe().getAttribute('src') || iframe().src) : ''
+check('iframe src → ' + E.ns + 'view (cache-busted, with token)', src.includes(E.ns + 'view?t=') && src.includes('token=T'), src)
+if (E.gated) {
+  check('token minted by same-origin fetch to ' + E.ns + 'token (not ctx.rest)', calls.some((c) => c.url === E.ns + 'token') && !calls.some((c) => c.url === 'ctx.rest /token'))
+  check('no /link without a focused session', !calls.some((c) => c.url.includes('/link')))
+  check('binding status: 未绑定会话 (second window, nothing focused)', text().includes('未绑定会话'), text())
+}
+
+// ---- 3. RPC proxying: every op lands on this plugin's namespace ----
+const rpc = async (op, payload) => {
+  await mod.act(async () => {
+    window.dispatchEvent(new MessageEvent('message', { data: { __hermesCanvasRpc: true, id: 'r' + Math.random(), op, payload: payload || {} }, source: null }))
+    await tick(20)
+  })
+}
+await rpc('state-load', {})
+check('RPC state-load → GET ' + E.ns + 'state?token=T', calls.some((c) => c.url === E.ns + 'state?token=T'))
+await rpc('proposals-list', {})
+check('RPC proposals-list → GET ' + E.ns + 'proposals?token=T', calls.some((c) => c.url === E.ns + 'proposals?token=T'))
+await rpc('proposals-ack', { id: 'p1' })
+check('RPC proposals-ack → POST ' + E.ns + 'proposals/p1/ack?token=T', calls.some((c) => c.method === 'POST' && c.url === E.ns + 'proposals/p1/ack?token=T'))
+await rpc('asset-get', { name: 'a.png' })
+check('RPC asset-get → GET ' + E.ns + 'asset/a.png?token=T', calls.some((c) => c.url === E.ns + 'asset/a.png?token=T'))
+check('no call ever left the ' + E.ns + ' namespace (ctx.rest bridge calls aside)', calls.every((c) => c.url.startsWith(E.ns) || c.url.startsWith('ctx.rest ')))
+
+// ---- 4. board owner registration follows the focused chat's profile ----
+const remount = async () => {
+  await mod.act(async () => { root.unmount() })
+  calls.length = 0
+  window.__test = { focusedSessionId: null, activeSessionId: null, profile: 'default', navigated: [] }
+  root = mod.createRoot(document.getElementById('a'))
+  await mod.act(async () => { root.render(mod.createElement(items[0].render)) })
+  await mod.act(async () => { await tick(40) })
+}
+if (E.gated) {
+  window.__test.profile = 'default'
+  window.__test.focusedSessionId = 's-default'
+  await rpc('state-load', {})
+  check('focused chat of another profile → no /link sent', !calls.some((c) => c.url.includes('/link')))
+  check('binding status explains the profile gate', text().includes('仅 muses 会话可绑定'), text())
+
+  await remount()
+  window.__test.profile = 'muses'
+  window.__test.focusedSessionId = 's-muses'
+  await rpc('state-load', {})
+  const link = calls.find((c) => c.url.includes('/link'))
+  check('focused muses chat → POST ' + E.ns + 'link with that session', link && link.method === 'POST' && link.body.includes('"s-muses"'), link && link.url + ' ' + link.body)
+  check('binding status: 已绑定会话', text().includes('已绑定会话'), text())
+  const n = calls.filter((c) => c.url.includes('/link')).length
+  await rpc('state-load', {})
+  check('/link is sent once per session (not on every 4s poll)', calls.filter((c) => c.url.includes('/link')).length === n)
+
+  // second window: nothing focused at mount, the chat appears later → the next poll registers it
+  await remount()
+  check('second window at mount: 未绑定会话, no /link', text().includes('未绑定会话') && !calls.some((c) => c.url.includes('/link')))
+  window.__test.profile = 'muses'
+  window.__test.focusedSessionId = null
+  window.__test.activeSessionId = 's-late'
+  await rpc('state-load', {})
+  check('session appearing later (activeSessionId fallback) → /link on the next poll', calls.some((c) => c.url.includes('/link') && c.body.includes('"s-late"')), JSON.stringify(calls.filter((c) => c.url.includes('/link'))))
+
+  // ---- 5. backend not mounted yet (routes not live) → honest error, no half-working frame ----
+  await remount()
+  tokenStatus = 404
+  const btn = [...toolbar().querySelectorAll('button')].find((b) => b.textContent.includes('刷新画布'))
+  await mod.act(async () => { btn.click(); await tick(40) })
+  check('token 404 → visible error mentioning 后端未挂载', text().includes('后端未挂载'), text())
+  tokenStatus = 200
+} else {
+  // hermes-canvas keeps its historical behaviour: whatever chat is focused is registered
+  window.__test.focusedSessionId = 's-1'
+  await rpc('state-load', {})
+  check('focused chat → POST ' + E.ns + 'link (unchanged behaviour)', calls.some((c) => c.method === 'POST' && c.url.includes(E.ns + 'link')))
+}
+
+const failed = results.filter((r) => !r.ok)
+const errs = window.__ERRORS || []
+document.getElementById('out').textContent = results.map((r) => (r.ok ? 'PASS ' : 'FAIL ') + r.name + (r.detail && !r.ok ? ' — ' + r.detail : '')).join('\n') + (errs.length ? '\nERRORS:\n' + errs.join('\n') : '')
+document.title = (failed.length || errs.length ? 'FAIL ' : 'PASS ') + (results.length - failed.length) + '/' + results.length
+window.__DONE = true
+})().catch((e) => { (window.__ERRORS = window.__ERRORS || []).push('fatal: ' + ((e && e.stack) || e)); document.title = 'FAIL fatal'; window.__DONE = true })
+</script>
+</body>
+</html>

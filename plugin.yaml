@@ -1,0 +1,8 @@
+name: muses-canvas
+version: 0.1.0
+description: "Muses-Canvas — the muses profile's infinite canvas served to the Hermes Webapp: sidebar page (/muses-canvas) + REST (/api/plugins/muses-canvas/*) bound to ONE fixed board, <root>/profiles/muses/canvas, beside that profile's own canvas_read / canvas_propose / hooks. Dashboard + desktop halves only — no agent tools, no hooks."
+author: Hopers
+pip_dependencies: []
+requires_env: []
+provides_tools: []
+provides_hooks: []
