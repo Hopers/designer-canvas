@@ -1,22 +1,33 @@
 # AGENTS.md — operator brief for muses-canvas
 
-You are working with `muses-canvas`: the Hermes Webapp's window onto the **muses**
-profile's infinite canvas. Read README.md first; this file is the short list of things
-an agent must not get wrong.
+You are working with `muses-canvas`: the **muses** profile's infinite canvas in one package —
+the agent half (tools + hooks) and the Webapp half (REST + sidebar page). Read README.md first;
+this file is the short list of things an agent must not get wrong.
 
-Repo: `Hopers/designer-canvas` (plugin id `muses-canvas`). Maintained by the muses profile
-since 2026-12-21 — its own skill `profiles/muses/skills/self-built/infinite-canvas-muses/`
-is the usage + maintenance manual for the whole muses canvas stack.
+Repo: `Hopers/designer-canvas` (plugin id, toolset and REST namespace `muses-canvas`). Maintained
+by the muses profile since 2026-12-21 — its own skill
+`profiles/muses/skills/self-built/infinite-canvas-muses/` is the usage + maintenance manual for the
+whole muses canvas stack.
 
-## What this plugin is, and is not
+## What this plugin is
 
-- It is a **dashboard + desktop** plugin: `dashboard/plugin_api.py` (mounted by the Webapp
-  under `/api/plugins/muses-canvas/`) and `desktop/plugin.js` (the `/muses-canvas` page).
-- It has **no agent half**: no tools, no hooks. `__init__.py` is an empty `register()` and
-  must stay that way. The muses profile's own clone of hermes-canvas is the agent half of
-  this board.
-- It serves exactly one directory, `<root>/profiles/muses/canvas`, derived from the constant
-  `BOARD_PROFILE`. Never add a route parameter, profile option or env var that changes it.
+- **One package, two installs, one board.** The same commit is cloned into `<root>/plugins`
+  (the Webapp mounts its `dashboard/plugin_api.py` + `desktop/plugin.js`) and into
+  `<root>/profiles/muses/plugins` (the muses agent loads its tools + hooks). Both serve
+  `<root>/profiles/muses/canvas` and nothing else.
+- **Location decides the half.** `__init__.register()` registers the agent half only when
+  `paths.agent_half_active()` is true — the loading profile's home is `<root>/profiles/muses`.
+  Under the launch profile, and under any other profile, it registers nothing. Never make it
+  unconditional; never read the home from `os.environ` for that decision (a multiplexed gateway
+  keeps the launch home there for every profile); never gate it on a request, an env var or a
+  config flag.
+- It serves exactly one directory, derived from the constant `BOARD_PROFILE`. Never add a route
+  parameter, profile option or env var that changes it.
+- `agent.py` is a vendored fork of hermes-canvas 1.7.0 (MIT). Upstream fixes are cherry-picked
+  into it by hand. Never import hermes-canvas from here, never pull another repo into this one.
+- `hermes plugins doctor muses-canvas` says `0 tool(s), 0 hook(s)` in both installs — the
+  validator probes under a throwaway home, where the gate is closed. That is expected; the
+  manifest therefore declares no `provides_*`. `tests/test_agent_gate.py` is the real check.
 
 ## Hard rules
 
@@ -26,22 +37,26 @@ is the usage + maintenance manual for the whole muses canvas stack.
 - **Never symlink `profiles/muses/canvas` to the default board.** The two boards share
   nothing, by design: separate state, assets, proposals, heartbeat, owner and signing key.
 - **Editing `desktop/plugin.js` is a live deploy** (the Webapp reconciles within ~5 s and
-  hot-reloads the plugin in every open Webapp). Editing `dashboard/plugin_api.py` needs a
-  gateway restart to take effect.
-- Sidebar text is exactly `Muses-Canvas` (codicon `symbol-color`); hermes-canvas next to it
-  is exactly `Hermes-Canvas` (codicon `debug-breakpoint-log`, the filled diamond). Do not
+  hot-reloads the plugin in every open Webapp). `dashboard/plugin_api.py`, `__init__.py`,
+  `paths.py` and `agent.py` need a gateway restart — a restart that also interrupts the launch
+  profile. Say so first; never restart it on your own.
+- Sidebar text is exactly `Muses-Canvas` (codicon `symbol-color`); the launch profile's own
+  hermes-canvas next to it is exactly `Hermes-Canvas` (codicon `debug-breakpoint-log`). Do not
   "fix" either name.
 - Canvas content is server-local state — never commit a `canvas.html`, `state.json` or asset
-  from a board. The live board (`profiles/muses/canvas/canvas.html`) is built by the muses
-  agent half (`canvas_write` there), not by this plugin.
+  from a board. The live board is built by the muses skill from the board's own `build/`, not by
+  this plugin.
 
 ## Before you finish a change
 
-Run both test layers and paste the counts:
+Run both python layers and paste the counts (from an environment without a stray `PYTHONPATH`):
 
 ```bash
-`<hermes root>/hermes-agent/venv/bin/python tests/test_plugin_api.py --live`
-tests/frontend/build.sh /tmp/muses-canvas-harness muses-canvas   # then open harness.html in a browser
+<hermes root>/hermes-agent/venv/bin/python tests/test_agent_gate.py          # all PASS, 0 FAIL
+<hermes root>/hermes-agent/venv/bin/python tests/test_plugin_api.py --live   # all PASS, 0 FAIL
+tests/frontend/build.sh /tmp/muses-canvas-harness muses-canvas               # then open harness.html in a browser
 ```
 
-Then `hermes plugins doctor muses-canvas` (expect `0 tool(s), 0 hook(s)`, OK).
+If you touched the gate, also load the package with the real manager under two scratch homes
+(`PluginManager.discover_and_load()` + `list_plugins()`): `3 tools, 4 hooks` under
+`<scratch>/profiles/muses`, `0, 0` under `<scratch>`. Doctor cannot show this.
